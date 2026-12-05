@@ -2,6 +2,8 @@ name: Assemble media
 on:
   push:
     branches: [main]
+    paths:
+      - "parts/ASSEMBLE"
 permissions:
   contents: write
 jobs:
@@ -9,18 +11,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Decode parts into MP4 files
+      - name: Decode parts into media files
         run: |
+          set -euo pipefail
           shopt -s nullglob
-          parts=(parts/*.part*)
-          if [ ${#parts[@]} -eq 0 ]; then echo "nothing to assemble"; exit 0; fi
-          for n in presave outnow; do
-            cat parts/wrong-reasons-$n.b64.part* | base64 -d > wrong-reasons-$n.mp4
-          done
-          sha256sum -c SHA256SUMS
+          if [ ! -f parts/ASSEMBLE ]; then
+            echo "no ASSEMBLE manifest"
+            exit 0
+          fi
+          added=()
+          while IFS= read -r name || [ -n "$name" ]; do
+            name="${name%$'\r'}"
+            [ -z "$name" ] && continue
+            parts=(parts/"$name".b64.part*)
+            if [ ${#parts[@]} -eq 0 ]; then
+              echo "missing parts for $name"
+              exit 1
+            fi
+            IFS=$'\n' sorted=($(printf '%s\n' "${parts[@]}" | sort))
+            cat "${sorted[@]}" | base64 -d > "$name"
+            added+=("$name")
+          done < parts/ASSEMBLE
+          sha256sum -c parts/SHA256SUMS
+          while IFS= read -r line || [ -n "$line" ]; do
+            [ -z "$line" ] && continue
+            hash=$(echo "$line" | awk '{print $1}')
+            if ! grep -q "$hash" SHA256SUMS; then
+              echo "$line" >> SHA256SUMS
+            fi
+          done < parts/SHA256SUMS
           git rm -q -r parts
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add wrong-reasons-presave.mp4 wrong-reasons-outnow.mp4
-          git commit -m "Add Wrong Reasons vertical videos"
+          git add SHA256SUMS "${added[@]}"
+          git commit -m "Add Turn The Lights Off promo videos"
           git push
